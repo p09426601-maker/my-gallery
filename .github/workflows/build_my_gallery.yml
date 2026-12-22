@@ -1,0 +1,277 @@
+name: Build My Gallery APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build_my_gallery.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create Flutter project
+        run: flutter create --org com.student.mygallery --project-name my_gallery .
+
+      - name: Create app files
+        shell: bash
+        run: |
+          cat > pubspec.yaml <<'EOF'
+          name: my_gallery
+          description: A student photo gallery application.
+          publish_to: 'none'
+          version: 1.0.0+1
+          environment:
+            sdk: '>=3.3.0 <4.0.0'
+          dependencies:
+            flutter:
+              sdk: flutter
+            cupertino_icons: ^1.0.8
+            photo_manager: ^3.6.4
+          dev_dependencies:
+            flutter_test:
+              sdk: flutter
+            flutter_lints: ^4.0.0
+          flutter:
+            uses-material-design: true
+          EOF
+
+          cat > lib/main.dart <<'EOF'
+          import 'dart:typed_data';
+          import 'package:flutter/material.dart';
+          import 'package:photo_manager/photo_manager.dart';
+
+          void main() => runApp(const MyGalleryApp());
+
+          class MyGalleryApp extends StatelessWidget {
+            const MyGalleryApp({super.key});
+            @override
+            Widget build(BuildContext context) {
+              return MaterialApp(
+                debugShowCheckedModeBanner: false,
+                title: 'معرض الصور',
+                theme: ThemeData(
+                  useMaterial3: true,
+                  colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF536DFE)),
+                  scaffoldBackgroundColor: const Color(0xFFF6F7FB),
+                  fontFamily: 'Roboto',
+                ),
+                home: const GalleryPage(),
+              );
+            }
+          }
+
+          class GalleryPage extends StatefulWidget {
+            const GalleryPage({super.key});
+            @override
+            State<GalleryPage> createState() => _GalleryPageState();
+          }
+
+          class _GalleryPageState extends State<GalleryPage> {
+            List<AssetEntity> photos = [];
+            bool loading = true;
+            String message = 'جارٍ تحميل الصور...';
+
+            @override
+            void initState() {
+              super.initState();
+              loadPhotos();
+            }
+
+            Future<void> loadPhotos() async {
+              setState(() { loading = true; message = 'جارٍ تحميل الصور...'; });
+              final permission = await PhotoManager.requestPermissionExtend();
+              if (!permission.isAuth && !permission.hasAccess) {
+                setState(() {
+                  loading = false;
+                  message = 'يلزم السماح بالوصول إلى الصور من إعدادات الهاتف.';
+                });
+                return;
+              }
+              final paths = await PhotoManager.getAssetPathList(
+                type: RequestType.image,
+                onlyAll: true,
+              );
+              if (paths.isEmpty) {
+                setState(() { photos = []; loading = false; message = 'لا توجد صور في جهازك.'; });
+                return;
+              }
+              final count = await paths.first.assetCountAsync;
+              final result = await paths.first.getAssetListRange(start: 0, end: count);
+              if (!mounted) return;
+              setState(() { photos = result; loading = false; message = 'لا توجد صور لعرضها.'; });
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return Directionality(
+                textDirection: TextDirection.rtl,
+                child: Scaffold(
+                  appBar: AppBar(
+                    backgroundColor: Colors.white,
+                    title: const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('معرض الصور', style: TextStyle(fontWeight: FontWeight.bold)),
+                        Text('صورك في مكان واحد', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                      ],
+                    ),
+                    actions: [
+                      IconButton(onPressed: loadPhotos, icon: const Icon(Icons.refresh_rounded), tooltip: 'تحديث'),
+                      const SizedBox(width: 8),
+                    ],
+                  ),
+                  body: loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : photos.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(28),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.photo_library_outlined, size: 72, color: Colors.blueGrey),
+                                    const SizedBox(height: 16),
+                                    Text(message, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
+                                    const SizedBox(height: 16),
+                                    FilledButton.icon(onPressed: loadPhotos, icon: const Icon(Icons.refresh), label: const Text('إعادة المحاولة')),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : CustomScrollView(
+                              slivers: [
+                                SliverToBoxAdapter(
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
+                                    child: Row(
+                                      children: [
+                                        const Text('كل الصور', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                                        const Spacer(),
+                                        Text('${photos.length} صورة', style: const TextStyle(color: Colors.blueGrey)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                SliverPadding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  sliver: SliverGrid(
+                                    delegate: SliverChildBuilderDelegate(
+                                      (context, index) => GestureDetector(
+                                        onTap: () => Navigator.push(context, MaterialPageRoute(
+                                          builder: (_) => PhotoViewer(photos: photos, initialIndex: index),
+                                        )),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(12),
+                                          child: AssetEntityImage(
+                                            photos[index],
+                                            isOriginal: false,
+                                            thumbnailSize: const ThumbnailSize(400, 400),
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) => Container(
+                                              color: Colors.black12,
+                                              child: const Icon(Icons.broken_image_outlined),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      childCount: photos.length,
+                                    ),
+                                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: 3,
+                                      crossAxisSpacing: 7,
+                                      mainAxisSpacing: 7,
+                                    ),
+                                  ),
+                                ),
+                                const SliverToBoxAdapter(child: SizedBox(height: 18)),
+                              ],
+                            ),
+                ),
+              );
+            }
+          }
+
+          class PhotoViewer extends StatefulWidget {
+            final List<AssetEntity> photos;
+            final int initialIndex;
+            const PhotoViewer({super.key, required this.photos, required this.initialIndex});
+            @override
+            State<PhotoViewer> createState() => _PhotoViewerState();
+          }
+
+          class _PhotoViewerState extends State<PhotoViewer> {
+            late final PageController controller;
+            late int index;
+
+            @override
+            void initState() {
+              super.initState();
+              index = widget.initialIndex;
+              controller = PageController(initialPage: index);
+            }
+
+            @override
+            void dispose() {
+              controller.dispose();
+              super.dispose();
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return Scaffold(
+                backgroundColor: Colors.black,
+                appBar: AppBar(
+                  backgroundColor: Colors.black,
+                  foregroundColor: Colors.white,
+                  title: Text('${index + 1} / ${widget.photos.length}', style: const TextStyle(fontSize: 16)),
+                ),
+                body: PageView.builder(
+                  controller: controller,
+                  itemCount: widget.photos.length,
+                  onPageChanged: (value) => setState(() => index = value),
+                  itemBuilder: (context, i) => Center(
+                    child: FutureBuilder<Uint8List?>(
+                      future: widget.photos[i].originBytes,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState != ConnectionState.done) {
+                          return const CircularProgressIndicator(color: Colors.white);
+                        }
+                        if (snapshot.data == null) {
+                          return const Icon(Icons.broken_image, color: Colors.white, size: 60);
+                        }
+                        return InteractiveViewer(
+                          minScale: 0.7,
+                          maxScale: 4,
+                          child: Image.memory(snapshot.data!, fit: BoxFit.contain),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              );
+            }
+          }
+          EOF
+
+      - name: Configure Android photo permissions
+        shell: bash
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/<application/<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" \/><uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" \/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" \/><application/' "$MANIFEST"
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyGallery-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
