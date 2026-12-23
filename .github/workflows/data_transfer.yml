@@ -1,0 +1,128 @@
+name: Build Data Transfer APK
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create --org com.student.transfer --project-name data_transfer .
+      - name: Write app
+        run: |
+          cat > pubspec.yaml <<'EOF'
+          name: data_transfer
+          publish_to: none
+          version: 1.0.0+1
+          environment:
+            sdk: '>=3.3.0 <4.0.0'
+          dependencies:
+            flutter:
+              sdk: flutter
+          flutter:
+            uses-material-design: true
+          EOF
+          cat > lib/main.dart <<'EOF'
+          import 'package:flutter/material.dart';
+          void main() => runApp(const App());
+          class App extends StatelessWidget {
+            const App({super.key});
+            @override
+            Widget build(BuildContext context) => MaterialApp(
+              debugShowCheckedModeBanner: false,
+              title: 'نقل البيانات',
+              theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff536dfe))),
+              home: const FirstPage(),
+            );
+          }
+          class FirstPage extends StatefulWidget {
+            const FirstPage({super.key});
+            @override
+            State<FirstPage> createState() => _FirstPageState();
+          }
+          class _FirstPageState extends State<FirstPage> {
+            final name = TextEditingController(text: 'أحمد');
+            final msg = TextEditingController(text: 'مرحباً من الواجهة الأولى');
+            String result = 'لم يتم استلام بيانات بعد';
+            Future<void> go(bool named) async {
+              final data = {'name': name.text, 'message': msg.text};
+              final String? back = named
+                ? await Navigator.pushNamed<String>(context, '/second', arguments: data)
+                : await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => SecondPage(data: data)));
+              if (!mounted) return;
+              setState(() => result = back ?? 'لم يتم إرجاع بيانات');
+            }
+            @override
+            void dispose() { name.dispose(); msg.dispose(); super.dispose(); }
+            @override
+            Widget build(BuildContext context) => Directionality(
+              textDirection: TextDirection.rtl,
+              child: Scaffold(
+                appBar: AppBar(title: const Text('نقل البيانات بين الواجهات')),
+                body: ListView(padding: const EdgeInsets.all(18), children: [
+                  const Text('الواجهة الأولى', style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 16),
+                  TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم الطالب', border: OutlineInputBorder())),
+                  const SizedBox(height: 12),
+                  TextField(controller: msg, decoration: const InputDecoration(labelText: 'رسالة إلى الواجهة الثانية', border: OutlineInputBorder())),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: () => go(false), child: const Text('انتقال باستخدام Navigator.push')),
+                  const SizedBox(height: 8),
+                  OutlinedButton(onPressed: () => go(true), child: const Text('انتقال باستخدام Navigator.pushNamed')),
+                  const SizedBox(height: 24),
+                  const Text('البيانات المستلمة عند الرجوع', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                  Card(child: Padding(padding: const EdgeInsets.all(16), child: Text(result))),
+                ]),
+              ),
+            );
+          }
+          class SecondPage extends StatefulWidget {
+            final Map<String, String> data;
+            const SecondPage({super.key, required this.data});
+            @override
+            State<SecondPage> createState() => _SecondPageState();
+          }
+          class _SecondPageState extends State<SecondPage> {
+            final reply = TextEditingController(text: 'تم استلام البيانات بنجاح');
+            @override
+            void dispose() { reply.dispose(); super.dispose(); }
+            @override
+            Widget build(BuildContext context) => Directionality(
+              textDirection: TextDirection.rtl,
+              child: Scaffold(
+                appBar: AppBar(title: const Text('الواجهة الثانية')),
+                body: ListView(padding: const EdgeInsets.all(18), children: [
+                  const Text('البيانات القادمة من الواجهة الأولى', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  Card(child: ListTile(leading: const Icon(Icons.person), title: const Text('اسم الطالب'), subtitle: Text(widget.data['name'] ?? ''))),
+                  Card(child: ListTile(leading: const Icon(Icons.message), title: const Text('الرسالة'), subtitle: Text(widget.data['message'] ?? ''))),
+                  const SizedBox(height: 20),
+                  const Text('اكتب بيانات لإرجاعها إلى الواجهة الأولى'),
+                  const SizedBox(height: 10),
+                  TextField(controller: reply, maxLines: 2, decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'الرد')),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pop(context, reply.text),
+                    icon: const Icon(Icons.reply),
+                    label: const Text('إرجاع البيانات باستخدام Navigator.pop'),
+                  ),
+                ]),
+              ),
+            );
+          }
+          EOF
+          cat > lib/routes.dart <<'EOF'
+          // ملف توضيحي: المسار المسمى معرف داخل MaterialApp في main.dart.
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          f=Path('lib/main.dart')
+          t=f.read_text()
+          t=t.replace("home: const FirstPage(),", "home: const FirstPage(),\n              onGenerateRoute: (settings) {\n                if (settings.name == '/second') {\n                  final data = settings.arguments as Map<String, String>;\n                  return MaterialPageRoute(builder: (_) => SecondPage(data: data));\n                }\n                return null;\n              },")
+          f.write_text(t)
+          PY
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DataTransfer-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
